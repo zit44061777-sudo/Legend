@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Облік залишків та маршрутів B66</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <header class="topbar no-print">
+    <div class="brand">
+      <h1>Склад та Маршрути <span class="badge">B66</span></h1>
+      <span id="statusDate" class="muted">Очікування файлів...</span>
+    </div>
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="stock">📦 Залишки та Каталог</button>
+      <button class="tab-btn" data-tab="routes">🚚 Маршрути (B66)</button>
+      <button class="tab-btn" data-tab="settings">⚙️ ШІ та База фото</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: STOCK & CATALOG -->
+    <section id="tab-stock" class="tab-panel active">
+      <div class="toolbar no-print">
+        <label class="btn btn-primary">
+          📥 Завантажити ЗВІТ / Залишки (.xlsx / .csv)
+          <input type="file" id="excelInput" accept=".xlsx,.xls,.csv" hidden />
+        </label>
+
+        <label class="btn btn-accent">
+          📸 Додати фото / PDF доприходу (ШІ)
+          <input type="file" id="aiMediaInput" accept="image/*,.pdf" multiple hidden />
+        </label>
+
+        <button id="printClientBtn" class="btn btn-success">
+          🖨️ PDF / Друк для замовника
+        </button>
+
+        <button id="clearStockBtn" class="btn btn-danger">
+          🗑️ Видалити всі залишки
+        </button>
+      </div>
+
+      <div class="filters no-print">
+        <input type="text" id="searchStock" placeholder="Пошук товару за назвою або об'ємом..." />
+        <select id="categoryFilter">
+          <option value="ALL">Усі категорії</option>
+        </select>
+        <label class="checkbox-label">
+          <input type="checkbox" id="onlyAvailableToggle" checked />
+          Показувати лише наявні (залишок &gt; 0)
+        </label>
+        <span id="stockCounter" class="counter-pill">Позицій: 0</span>
+      </div>
+
+      <!-- Print header visible only in print/PDF mode -->
+      <div class="print-header">
+        <h2>Актуальна наявність товару</h2>
+        <p id="printDateLabel"></p>
+      </div>
+
+      <div id="catalogGrid" class="catalog-grid"></div>
+    </section>
+
+    <!-- TAB 2: ROUTES B66 -->
+    <section id="tab-routes" class="tab-panel no-print">
+      <div class="route-controls">
+        <div class="control-group">
+          <label for="teamSelect">Команда (ASM):</label>
+          <select id="teamSelect">
+            <option value="B66" selected>B66 (Основна)</option>
+          </select>
+        </div>
+        <div class="control-group">
+          <label for="routeSelect">Маршрут:</label>
+          <select id="routeSelect">
+            <option value="ALL">Усі маршрути B66</option>
+          </select>
+        </div>
+        <input type="text" id="searchTT" placeholder="Пошук ТТ, адреси або водія..." />
+      </div>
+
+      <div id="routeSummary" class="summary-bar"></div>
+      <div id="ttList" class="tt-grid"></div>
+    </section>
+
+    <!-- TAB 3: SETTINGS & ADD NEW CARD -->
+    <section id="tab-settings" class="tab-panel no-print">
+      <div class="card-box">
+        <h3>🔑 Налаштування ШІ (Gemini API) для розпізнавання фото та PDF</h3>
+        <p class="muted">Потрібно для розпізнавання обідніх фото з листка чи екрана (доприхід без стирання ранкових залишків). Ключ зберігається лише у вашому браузері.</p>
+        <div class="form-row">
+          <input type="password" id="geminiApiKey" placeholder="Вставте ваш Gemini API Key (AIza...)" />
+          <button id="saveKeyBtn" class="btn btn-primary">Зберегти ключ</button>
+        </div>
+      </div>
+
+      <div class="card-box">
+        <h3>➕ Додати нову картку товару в довідник</h3>
+        <div class="form-grid">
+          <input type="text" id="newCardName" placeholder="Назва (напр. Кока-кола)" />
+          <input type="text" id="newCardVolume" placeholder="Об'єм (напр. 0.5)" />
+          <input type="text" id="newCardCategory" placeholder="Категорія (напр. Coca-Cola)" />
+          <input type="file" id="newCardImage" accept="image/*" />
+          <button id="addCardBtn" class="btn btn-success">Додати картку</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast no-print"></div>
+
+  <script src="catalog.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
