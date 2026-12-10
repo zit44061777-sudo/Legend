@@ -35,7 +35,7 @@
         </label>
 
         <button id="printClientBtn" class="btn btn-success">
-          🖨️ PDF / Друк для замовника
+          🖨️ PDF / Друк обраного для замовника
         </button>
 
         <button id="clearStockBtn" class="btn btn-danger">
@@ -49,9 +49,19 @@
           <option value="ALL">Усі категорії</option>
         </select>
         <label class="checkbox-label">
-          <input type="checkbox" id="onlyAvailableToggle" checked />
+          <input type="checkbox" id="onlyAvailableToggle" />
           Показувати лише наявні (залишок &gt; 0)
         </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="onlySelectedToggle" />
+          Лише обрані картки
+        </label>
+        <div class="selection-actions">
+          <button type="button" id="selectAvailableBtn" class="btn-mini">Обрати наявні</button>
+          <button type="button" id="selectAllVisibleBtn" class="btn-mini">Обрати видимі</button>
+          <button type="button" id="clearSelectionBtn" class="btn-mini">Зняти вибір</button>
+        </div>
+        <span id="selectedCounter" class="counter-pill counter-pill-primary">Обрано: 0</span>
         <span id="stockCounter" class="counter-pill">Позицій: 0</span>
       </div>
 
@@ -62,6 +72,18 @@
       </div>
 
       <div id="catalogGrid" class="catalog-grid"></div>
+
+      <!-- Separate clean section at the bottom for unmatched items without photos -->
+      <div id="unmatchedSection" class="unmatched-section no-print" style="display: none;">
+        <div class="unmatched-header">
+          <div>
+            <h3>Позиції з файлу без фото в каталозі (<span id="unmatchedCount">0</span>)</h3>
+            <p class="muted">Не потрапляють у каталог для замовника, доки не прив'яжете картку або не додасте фото.</p>
+          </div>
+          <button type="button" id="clearUnmatchedBtn" class="btn-mini btn-mini-danger">Очистити список без фото</button>
+        </div>
+        <div id="unmatchedList" class="unmatched-list"></div>
+      </div>
     </section>
 
     <!-- TAB 2: ROUTES B66 -->

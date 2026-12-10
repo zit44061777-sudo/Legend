@@ -1,5 +1,5 @@
 (function () {
-  const STORAGE_KEY = 'b66_stock_state_v1';
+  const STORAGE_KEY = 'b66_stock_state_v2';
   const CATALOG_KEY = 'b66_custom_catalog_v1';
   const API_KEY_STORAGE = 'b66_gemini_api_key';
 
@@ -12,9 +12,10 @@
   } catch (e) {}
 
   let state = {
-    stockMap: {}, // productId -> { qty, source, rawName }
-    unmatchedStock: [], // items from SOH / AI not yet linked to photo card
-    salesRows: [], // rows from Продажи
+    stockMap: {},       // productId -> { qty, source, rawName }
+    selectedIds: [],    // array of catalog product IDs selected for client/order
+    unmatchedStock: [], // items from SOH / AI not yet matched to a photo card
+    salesRows: [],      // rows from Продажи
     lastUpdated: ''
   };
 
@@ -23,7 +24,11 @@
     if (saved) state = { ...state, ...saved };
   } catch (e) {}
 
+  if (!Array.isArray(state.selectedIds)) state.selectedIds = [];
+  const selectedSet = new Set(state.selectedIds);
+
   function saveState() {
+    state.selectedIds = Array.from(selectedSet);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }
 
@@ -34,7 +39,6 @@
     setTimeout(() => el.classList.remove('show'), 3200);
   }
 
-  // Normalize product names for fuzzy matching ("Бьорн" <-> "Берн", "0,5" <-> "0.5")
   function normalizeStr(str) {
     return String(str || '')
       .toLowerCase()
@@ -58,7 +62,7 @@
 
   function extractVolume(str) {
     const s = String(str || '').replace(/,/g, '.').toLowerCase();
-    const m = s.match(/(0\.25|0\.33|0\.5|0\.75|1\.25|1\.5|1\.75|2\.0|1\s*л|2\s*л|1)/);
+    const m = s.match(/\b(0\.25|0\.33|0\.5|0\.75|1\.25|1\.5|1\.75|2\.0|1\s*л|2\s*л|1)\b/);
     if (!m) return '';
     return m[1].replace(/\s*л/, '').replace(/^1\.0$/, '1');
   }
@@ -89,11 +93,16 @@
     return best;
   }
 
+  // When loading a file ('replace'), auto-select available cards (qty > 0),
+  // while keeping full ability for the user to add/remove cards manually afterwards.
+  // When appending ('append' from AI), add newly available cards to selection without wiping manual picks.
   function applyIncomingStock(items, mode = 'replace', sourceLabel = 'СОХ') {
     if (mode === 'replace') {
       state.stockMap = {};
       state.unmatchedStock = [];
+      selectedSet.clear();
     }
+
     let matchedCount = 0;
     for (const entry of items) {
       const qty = Number(entry.qty) || 0;
@@ -101,14 +110,17 @@
       const found = matchCatalogProduct(entry.name);
       if (found) {
         const prev = state.stockMap[found.id]?.qty || 0;
+        const nextQty = mode === 'append' ? prev + qty : qty;
         state.stockMap[found.id] = {
-          qty: mode === 'append' ? prev + qty : qty,
+          qty: nextQty,
           source: sourceLabel,
           rawName: entry.name
         };
+        if (nextQty > 0) {
+          selectedSet.add(found.id);
+        }
         matchedCount++;
       } else {
-        // Add as dynamic card without photo or merge if exists
         const existingIdx = state.unmatchedStock.findIndex(u => normalizeStr(u.name) === normalizeStr(entry.name));
         if (existingIdx >= 0 && mode === 'append') {
           state.unmatchedStock[existingIdx].qty += qty;
@@ -117,7 +129,7 @@
         } else {
           state.unmatchedStock.push({
             id: 'dyn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-            category: 'Інше / Нові позиції',
+            category: 'Без фото',
             name: entry.name,
             volume: extractVolume(entry.name) || '',
             qty,
@@ -126,13 +138,14 @@
         }
       }
     }
+
     state.lastUpdated = new Date().toLocaleString('uk-UA');
     saveState();
     renderAll();
-    showToast(`Оновлено (${sourceLabel}): зіставлено ${matchedCount} карток`);
+    showToast(`Оновлено (${sourceLabel}): відмічено ${matchedCount} позицій (можна змінити вручну)`);
   }
 
-  // Parse Excel (ЗВІТ.xlsx or standalone stock file)
+  // Parse Excel
   document.getElementById('excelInput').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -142,7 +155,6 @@
     let stockItems = [];
     let foundSOH = false;
 
-    // 1. Check for 'СОХ' sheet (ignoring 'Алко' as requested)
     const sohSheetName = wb.SheetNames.find(n => n.trim().toUpperCase() === 'СОХ');
     if (sohSheetName) {
       foundSOH = true;
@@ -164,7 +176,6 @@
         }
       }
     } else {
-      // Standalone stock file: take first sheet and detect name + qty columns
       const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
       for (let r = 0; r < rows.length; r++) {
         const texts = rows[r].filter(c => typeof c === 'string' && c.trim().length > 3);
@@ -175,7 +186,6 @@
       }
     }
 
-    // 2. Check for 'Продажи' sheet for B66 routes
     const salesSheetName = wb.SheetNames.find(n => n.trim().toLowerCase().startsWith('продаж'));
     if (salesSheetName) {
       const sRows = XLSX.utils.sheet_to_json(wb.Sheets[salesSheetName], { defval: '' });
@@ -207,7 +217,7 @@
     e.target.value = '';
   });
 
-  // AI Photo / PDF Lunch Arrival (Доприход без стирання)
+  // AI Photo / PDF Lunch Arrival
   document.getElementById('aiMediaInput').addEventListener('change', async (e) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
@@ -264,16 +274,61 @@
   document.getElementById('clearStockBtn').addEventListener('click', () => {
     state.stockMap = {};
     state.unmatchedStock = [];
+    selectedSet.clear();
     state.lastUpdated = 'Залишки очищено';
     saveState();
     renderAll();
-    showToast('Усі залишки видалено');
+    showToast('Усі залишки та вибір очищено');
   });
 
-  // Print / Save PDF for Client (Image + Name + Volume only)
+  // Print / Save PDF for Client: prints selected cards if any selected, otherwise available cards
   document.getElementById('printClientBtn').addEventListener('click', () => {
+    const cards = Array.from(document.querySelectorAll('#catalogGrid .product-card'));
+    const hasSelected = selectedSet.size > 0;
+    cards.forEach(card => {
+      const id = card.dataset.id;
+      const isAvail = card.dataset.avail === '1';
+      const include = hasSelected ? selectedSet.has(id) : isAvail;
+      card.classList.toggle('print-included', include);
+    });
     document.getElementById('printDateLabel').textContent = 'Станом на ' + new Date().toLocaleDateString('uk-UA');
     window.print();
+  });
+
+  // Selection bulk buttons
+  document.getElementById('selectAvailableBtn').addEventListener('click', () => {
+    selectedSet.clear();
+    for (const item of catalog) {
+      if ((state.stockMap[item.id]?.qty || 0) > 0) {
+        selectedSet.add(item.id);
+      }
+    }
+    saveState();
+    renderCatalog();
+    showToast(`Обрано наявні картки (${selectedSet.size})`);
+  });
+
+  document.getElementById('selectAllVisibleBtn').addEventListener('click', () => {
+    document.querySelectorAll('#catalogGrid .product-card').forEach(card => {
+      if (card.dataset.id) selectedSet.add(card.dataset.id);
+    });
+    saveState();
+    renderCatalog();
+    showToast(`Обрано видимі картки (${selectedSet.size})`);
+  });
+
+  document.getElementById('clearSelectionBtn').addEventListener('click', () => {
+    selectedSet.clear();
+    saveState();
+    renderCatalog();
+    showToast('Вибір знято');
+  });
+
+  document.getElementById('clearUnmatchedBtn').addEventListener('click', () => {
+    state.unmatchedStock = [];
+    saveState();
+    renderUnmatched();
+    showToast('Список позицій без фото очищено');
   });
 
   // Tabs switching
@@ -323,7 +378,7 @@
   });
 
   // Filters listeners
-  ['searchStock', 'categoryFilter', 'onlyAvailableToggle'].forEach(id => {
+  ['searchStock', 'categoryFilter', 'onlyAvailableToggle', 'onlySelectedToggle'].forEach(id => {
     document.getElementById(id).addEventListener('input', renderCatalog);
     document.getElementById(id).addEventListener('change', renderCatalog);
   });
@@ -332,41 +387,76 @@
     document.getElementById(id).addEventListener('change', renderRoutes);
   });
 
+  function renderUnmatched() {
+    const section = document.getElementById('unmatchedSection');
+    const list = document.getElementById('unmatchedList');
+    const countEl = document.getElementById('unmatchedCount');
+
+    if (!state.unmatchedStock.length) {
+      section.style.display = 'none';
+      list.innerHTML = '';
+      return;
+    }
+
+    section.style.display = 'block';
+    countEl.textContent = String(state.unmatchedStock.length);
+
+    list.innerHTML = state.unmatchedStock.map((u, idx) => `
+      <div class="unmatched-row">
+        <div class="unmatched-meta">
+          <span>${u.name}</span>
+          ${u.volume ? `<span class="muted">(${u.volume})</span>` : ''}
+        </div>
+        <div class="unmatched-meta">
+          <span class="unmatched-qty">${u.qty} уп.</span>
+          <button type="button" class="btn-mini" data-unmatched-idx="${idx}">Прибрати</button>
+        </div>
+      </div>
+    `).join('');
+
+    list.querySelectorAll('button[data-unmatched-idx]').forEach(btn => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const i = Number(btn.dataset.unmatchedIdx);
+        state.unmatchedStock.splice(i, 1);
+        saveState();
+        renderUnmatched();
+      });
+    });
+  }
+
   function renderCatalog() {
     const grid = document.getElementById('catalogGrid');
     const query = document.getElementById('searchStock').value.toLowerCase().trim();
     const catFilter = document.getElementById('categoryFilter').value;
     const onlyAvail = document.getElementById('onlyAvailableToggle').checked;
-    const hasAnyStockData = Object.keys(state.stockMap).length > 0 || state.unmatchedStock.length > 0;
+    const onlySel = document.getElementById('onlySelectedToggle').checked;
+    const hasAnyStockData = Object.keys(state.stockMap).length > 0;
 
-    // Combine base catalog + unmatched dynamic items
-    const allItems = [
-      ...catalog.map(c => ({
-        ...c,
-        qty: state.stockMap[c.id]?.qty || 0,
-        source: state.stockMap[c.id]?.source || ''
-      })),
-      ...state.unmatchedStock
-    ];
+    const itemsWithStock = catalog.map(c => ({
+      ...c,
+      qty: state.stockMap[c.id]?.qty || 0,
+      selected: selectedSet.has(c.id)
+    }));
 
-    // Populate category dropdown
-    const cats = Array.from(new Set(allItems.map(i => i.category)));
+    const cats = Array.from(new Set(itemsWithStock.map(i => i.category)));
     const catSelect = document.getElementById('categoryFilter');
     const prevCat = catSelect.value;
     catSelect.innerHTML = '<option value="ALL">Усі категорії</option>' +
       cats.map(c => `<option value="${c}">${c}</option>`).join('');
     if (cats.includes(prevCat)) catSelect.value = prevCat;
 
-    const filtered = allItems.filter(item => {
+    const filtered = itemsWithStock.filter(item => {
       if (catFilter !== 'ALL' && item.category !== catFilter) return false;
       if (query && !(`${item.name} ${item.volume}`).toLowerCase().includes(query)) return false;
       if (onlyAvail && hasAnyStockData && item.qty <= 0) return false;
+      if (onlySel && !item.selected) return false;
       return true;
     });
 
+    document.getElementById('selectedCounter').textContent = `Обрано: ${selectedSet.size}`;
     document.getElementById('stockCounter').textContent = `Позицій: ${filtered.length}`;
 
-    // Group by category
     const grouped = {};
     for (const item of filtered) {
       grouped[item.category] = grouped[item.category] || [];
@@ -377,18 +467,41 @@
       <div class="category-section">
         <div class="category-title">${cat}</div>
         <div class="cards-row">
-          ${items.map(it => `
-            <div class="product-card ${hasAnyStockData && it.qty <= 0 ? 'out-of-stock' : ''}">
-              ${it.source ? `<span class="source-tag no-print">${it.source}</span>` : ''}
-              ${hasAnyStockData ? `<span class="internal-stock-badge no-print">${it.qty} уп.</span>` : ''}
-              ${it.image ? `<img src="${it.image}" alt="${it.name}" />` : `<div style="height:120px;display:flex;align-items:center;justify-content:center;color:#94a3b8;">Без фото</div>`}
-              <div class="product-name">${it.name}</div>
-              <div class="product-vol">${it.volume}</div>
-            </div>
-          `).join('')}
+          ${items.map(it => {
+            const isAvail = it.qty > 0;
+            return `
+              <div class="product-card ${it.selected ? 'selected' : ''} ${hasAnyStockData && !isAvail ? 'out-of-stock' : ''}"
+                   data-id="${it.id}"
+                   data-avail="${isAvail ? '1' : '0'}">
+                <span class="select-box no-print">${it.selected ? '✓' : ''}</span>
+                ${hasAnyStockData ? `<span class="internal-stock-badge no-print">${it.qty} уп.</span>` : ''}
+                ${it.image
+                  ? `<img src="${it.image}" alt="${it.name}" />`
+                  : `<div style="height:105px;margin-top:14px;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:0.82rem;">Без фото</div>`}
+                <div class="product-name">${it.name}</div>
+                <div class="product-vol">${it.volume}</div>
+              </div>
+            `;
+          }).join('')}
         </div>
       </div>
     `).join('') || '<p class="muted">Немає товарів за обраним фільтром.</p>';
+
+    grid.querySelectorAll('.product-card').forEach(card => {
+      card.addEventListener('click', () => {
+        const id = card.dataset.id;
+        if (!id) return;
+        if (selectedSet.has(id)) {
+          selectedSet.delete(id);
+        } else {
+          selectedSet.add(id);
+        }
+        saveState();
+        renderCatalog();
+      });
+    });
+
+    renderUnmatched();
   }
 
   function renderRoutes() {
@@ -396,7 +509,6 @@
     const routeSel = document.getElementById('routeSelect');
     const search = document.getElementById('searchTT').value.toLowerCase().trim();
 
-    // Ensure B66 is default and first
     const teams = Array.from(new Set(['B66', ...state.salesRows.map(r => r.asm === 'В66' ? 'B66' : r.asm).filter(Boolean)]));
     const curTeam = teamSel.value || 'B66';
     teamSel.innerHTML = teams.map(t => `<option value="${t}" ${t === curTeam ? 'selected' : ''}>${t}</option>`).join('');
@@ -448,7 +560,7 @@
   function renderAll() {
     document.getElementById('statusDate').textContent = state.lastUpdated
       ? `Оновлено: ${state.lastUpdated}`
-      : 'Готово до роботи (47 карток у базі)';
+      : `Готово до роботи (${catalog.length} карток у базі)`;
     renderCatalog();
     renderRoutes();
   }
